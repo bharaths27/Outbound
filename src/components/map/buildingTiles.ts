@@ -73,11 +73,59 @@ export class BuildingTiles {
 export function decodeBuildings(buf: ArrayBuffer, x: number, y: number, sourceLayer = "building"): BuildingFeature[] {
   const layer = new VectorTile(new PbfReader(new Uint8Array(buf))).layers[sourceLayer];
   if (!layer) return [];
+  const box = tileBounds(x, y);
   const out: BuildingFeature[] = [];
   for (let i = 0; i < layer.length; i++) {
     const f = layer.feature(i);
-    const g = f.toGeoJSON(x, y, DETAIL_Z);
-    out.push({ id: f.id, properties: f.properties as Record<string, unknown>, geometry: g.geometry });
+    const geometry = clipToTile(f.toGeoJSON(x, y, DETAIL_Z).geometry, box);
+    if (geometry) out.push({ id: f.id, properties: f.properties as Record<string, unknown>, geometry });
   }
   return out;
+}
+
+/** [west, south, east, north] of a zoom-14 tile. */
+export function tileBounds(x: number, y: number, z = DETAIL_Z): [number, number, number, number] {
+  const n = 2 ** z;
+  const lat = (ty: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * ty) / n))) * 180) / Math.PI;
+  return [(x / n) * 360 - 180, lat(y + 1), ((x + 1) / n) * 360 - 180, lat(y)];
+}
+
+type Ring = [number, number][];
+
+/** Cut one ring to an axis-aligned box (Sutherland-Hodgman); tile edges are straight lng/lat lines. */
+export function clipRing(ring: Ring, [w, s, e, n]: [number, number, number, number]): Ring {
+  let pts = ring.slice(0, ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? -1 : undefined);
+  const edges: [(p: [number, number]) => boolean, (a: [number, number], b: [number, number]) => [number, number]][] = [
+    [(p) => p[0] >= w, (a, b) => [w, a[1] + ((b[1] - a[1]) * (w - a[0])) / (b[0] - a[0])]],
+    [(p) => p[0] <= e, (a, b) => [e, a[1] + ((b[1] - a[1]) * (e - a[0])) / (b[0] - a[0])]],
+    [(p) => p[1] >= s, (a, b) => [a[0] + ((b[0] - a[0]) * (s - a[1])) / (b[1] - a[1]), s]],
+    [(p) => p[1] <= n, (a, b) => [a[0] + ((b[0] - a[0]) * (n - a[1])) / (b[1] - a[1]), n]],
+  ];
+  for (const [inside, cut] of edges) {
+    if (!pts.length) break;
+    const next: Ring = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      const ia = inside(a), ib = inside(b);
+      if (ia) next.push(a);
+      if (ia !== ib) next.push(cut(a, b));
+    }
+    pts = next;
+  }
+  return pts.length >= 3 ? [...pts, pts[0]] : [];
+}
+
+/** Tiles carry a margin of their neighbors' buildings; keep only this tile's part, so a building split over two
+ *  tiles meets exactly at the seam instead of overlapping (which flickered and showed a wall across the building). */
+export function clipToTile(g: GeoJSON.Geometry, box: [number, number, number, number]): GeoJSON.Geometry | null {
+  const polys = g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : null;
+  if (!polys) return null;
+  const out: Ring[][] = [];
+  for (const rings of polys as Ring[][]) {
+    const outer = clipRing(rings[0] ?? [], box);
+    if (outer.length < 4) continue;
+    out.push([outer, ...rings.slice(1).map((r) => clipRing(r, box)).filter((r) => r.length >= 4)]);
+  }
+  if (!out.length) return null;
+  return out.length === 1 ? { type: "Polygon", coordinates: out[0] } : { type: "MultiPolygon", coordinates: out };
 }

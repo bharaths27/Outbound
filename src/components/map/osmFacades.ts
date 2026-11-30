@@ -117,36 +117,100 @@ export function wallColorExpression(): ExpressionSpecification {
 }
 
 /** Basemap building features -> footprints for buildCityMesh (deduplicated, nearest to `center` first). */
+type Look = { colour: unknown; h: number; seed: number };
+type Piece = { id: unknown; p: Record<string, unknown>; rings: [number, number][][]; h: number; b: number; cx: number; cy: number; area: number; bbox: [number, number, number, number]; hidden: boolean };
+
+function pointInRing(x: number, y: number, ring: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** One building drawn as several OSM parts (a podium, a tower, a setback on top) gets ONE color: every part takes
+ *  the look of the building outline it sits in, or else of the part it stands on. Without this each part had its
+ *  own random color, which showed as odd colored blocks on top of buildings. */
+function partLooks(pieces: Piece[]): Map<Piece, Look> {
+  const CELL = 0.002;
+  const grid = new Map<string, Piece[]>();
+  for (const q of pieces) {
+    for (let gx = Math.floor(q.bbox[0] / CELL); gx <= Math.floor(q.bbox[2] / CELL); gx++)
+      for (let gy = Math.floor(q.bbox[1] / CELL); gy <= Math.floor(q.bbox[3] / CELL); gy++) {
+        const k = `${gx}|${gy}`;
+        const l = grid.get(k);
+        if (l) l.push(q);
+        else grid.set(k, [q]);
+      }
+  }
+  const own = (q: Piece): Look => ({ colour: q.p.colour, h: q.h, seed: buildingSeed(q.id as number | string | undefined, q.h, q.b) });
+  const looks = new Map<Piece, Look>();
+  const lookOf = (q: Piece, depth = 0): Look => {
+    const known = looks.get(q);
+    if (known) return known;
+    // host: the smallest building outline around this part, or else the biggest part right under it
+    let outline: Piece | null = null, below: Piece | null = null;
+    for (const o of grid.get(`${Math.floor(q.cx / CELL)}|${Math.floor(q.cy / CELL)}`) ?? []) {
+      if (o === q || o.bbox[0] > q.cx || o.bbox[2] < q.cx || o.bbox[1] > q.cy || o.bbox[3] < q.cy) continue;
+      if (o.hidden ? outline && o.area >= outline.area : o.b >= q.b || (below && o.area <= below.area)) continue;
+      if (!pointInRing(q.cx, q.cy, o.rings[0])) continue;
+      if (o.hidden) outline = o;
+      else below = o;
+    }
+    const host = outline ?? below;
+    const look = host && depth < 4 ? (host.hidden ? own(host) : lookOf(host, depth + 1)) : own(q);
+    looks.set(q, look);
+    return look;
+  };
+  for (const q of pieces) if (!q.hidden) lookOf(q);
+  return looks;
+}
+
 export function footprintsOf(feats: Pick<MapGeoJSONFeature, "id" | "properties" | "geometry">[], center: [number, number], limit = maxBuildings(16)): Footprint[] {
   const seen = new Set<string>();
-  const out: { f: Footprint; d: number }[] = [];
+  const pieces: Piece[] = [];
   const k = Math.cos((center[1] * Math.PI) / 180);
   for (const f of feats) {
     const p = f.properties ?? {};
-    if (p.hide_3d === true || p.hide_3d === "true") continue;
+    const hidden = p.hide_3d === true || p.hide_3d === "true"; // the outline of a building drawn as parts
     const h = Number(p.render_height ?? 6);
     const b = Number(p.render_min_height ?? 0) || 0;
-    if (h - b < 1) continue;
+    if (!hidden && h - b < 1) continue;
     const g = f.geometry;
     const polys = g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : [];
     for (const rings of polys as [number, number][][][]) {
       const outer = rings[0];
       if (!outer || outer.length < 4) continue;
-      let cx = 0, cy = 0;
-      for (const [x, y] of outer) {
+      let cx = 0, cy = 0, area = 0;
+      const bbox: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < outer.length; i++) {
+        const [x, y] = outer[i];
         cx += x;
         cy += y;
+        const [x2, y2] = outer[(i + 1) % outer.length];
+        area += x * y2 - x2 * y;
+        bbox[0] = Math.min(bbox[0], x);
+        bbox[1] = Math.min(bbox[1], y);
+        bbox[2] = Math.max(bbox[2], x);
+        bbox[3] = Math.max(bbox[3], y);
       }
       cx /= outer.length;
       cy /= outer.length;
       // the same building comes back once per tile it touches
-      const key = `${f.id ?? ""}|${cx.toFixed(5)}|${cy.toFixed(5)}|${h}`;
+      const key = `${hidden ? "o" : ""}${f.id ?? ""}|${cx.toFixed(5)}|${cy.toFixed(5)}|${h}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      // stable per building, so a rebuild keeps every color and window pattern
-      const seed = buildingSeed(f.id, h, b); // same seed as the zoomed-out color expression
-      out.push({ f: { rings, h, b: b || undefined, rgb: wallColor(p.colour, h, seed), seed }, d: ((cx - center[0]) * k) ** 2 + (cy - center[1]) ** 2 });
+      pieces.push({ id: f.id, p, rings, h, b, cx, cy, area: Math.abs(area) / 2, bbox, hidden });
     }
+  }
+  const looks = partLooks(pieces);
+  const out: { f: Footprint; d: number }[] = [];
+  for (const q of pieces) {
+    if (q.hidden) continue;
+    // stable per building, so a rebuild keeps every color and window pattern
+    const look = looks.get(q)!;
+    out.push({ f: { rings: q.rings, h: q.h, b: q.b || undefined, rgb: wallColor(look.colour, look.h, look.seed), seed: look.seed }, d: ((q.cx - center[0]) * k) ** 2 + (q.cy - center[1]) ** 2 });
   }
   out.sort((a, b) => a.d - b.d);
   return out.slice(0, limit).map((x) => x.f);

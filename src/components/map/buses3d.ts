@@ -37,8 +37,8 @@ export const HALF_STREET_M = 9;
 /** How big and where across the street a bus is drawn: width in meters and how far right of the centerline. */
 export function busFit(zoom: number, lat: number): { width: number; offset: number } {
   const road = roadMeters(zoom, lat);
-  // A bit smaller than the trains (85% of their enlargement) so buses are as easy to spot; they keep to the
-  // right of the centerline, but at this size they can reach past a narrow street's curb.
+  // A bit smaller than the trains (85% of their enlargement) so buses are as easy to spot; in the right-hand
+  // lane, moved in toward the middle when that is needed to stay on the street (laneOffset).
   const width = BUS_WIDTH * Math.max(1, BUS_TO_TRAIN * trainScale(zoom));
   return { width, offset: laneOffset(Math.min(road, 2 * HALF_STREET_M), width) };
 }
@@ -163,7 +163,8 @@ function roundel(x: number, y: number) {
   return out;
 }
 
-/** Paint: MBTA buses are white with a yellow band (thin blue line above it, black line below) and a black front;
+/** Paint: MBTA buses are bright yellow all over (easy to spot on the map) with a thin blue line, a black line and a
+ *  black front;
  *  Silver Line buses are silver with a lighter band. */
 interface Livery {
   body: string;
@@ -171,7 +172,7 @@ interface Livery {
   above: string;
   below: string;
 }
-export const MBTA_LIVERY: Livery = { body: "#fbfbf9", band: "#ffd233", above: "#2f86cf", below: "#1d1d1d" };
+export const MBTA_LIVERY: Livery = { body: "#ffd629", band: "#ffe066", above: "#2f86cf", below: "#1d1d1d" };
 const SILVER_LIVERY: Livery = { body: SILVER_GRAY, band: "#c9cfd3", above: "#ffffff", below: "#3a3a3a" };
 
 /** The side paint between x0 and x1: black rocker, yellow band with a black line under it and a blue line over it. */
@@ -433,7 +434,7 @@ export class Buses3DLayer implements CustomLayerInterface {
       // Bend at the joint: each section follows the street from its own axle (straight when off any street shape).
       let lng = x.lng, lat = x.lat, front = x.heading, rear = x.heading;
       if (x.shape && x.along != null) {
-        // in the right-hand lane of the street it is on (its drawn width), fully between centerline and curb
+        // in the right-hand lane of the street it is on (its drawn width), moved in toward the middle if needed to stay on it
         const busW = BUS_WIDTH * scale;
         const pose = bendPose(x.shape, x.along, (roadW) => laneOffset(roadW, busW), FRONT_AXLE * scale, REAR_AXLE * scale);
         [lng, lat] = pose.p;

@@ -98,3 +98,38 @@ describe("full-detail building tiles at every zoom", () => {
     for (const [x, y] of t) expect(Math.max(Math.abs(x - cx), Math.abs(y - cy))).toBeLessThanOrEqual(3);
   });
 });
+
+import { clipToTile, tileBounds } from "./buildingTiles";
+
+describe("building accuracy", () => {
+  it("a building split over two tiles meets at the seam without overlap", () => {
+    const [w, s, e, n] = tileBounds(4955, 6059);
+    const mx = e, my = (s + n) / 2, d = 0.0004;
+    const sq = { type: "Polygon" as const, coordinates: [[[mx - d, my - d], [mx + d, my - d], [mx + d, my + d], [mx - d, my + d], [mx - d, my - d]]] };
+    const left = clipToTile(sq, [w, s, e, n]) as GeoJSON.Polygon;
+    const xs = left.coordinates[0].map((p) => p[0]);
+    expect(Math.max(...xs)).toBeCloseTo(e, 12); // cut exactly at the tile edge
+    expect(Math.min(...xs)).toBeCloseTo(mx - d, 12);
+    expect(clipToTile({ type: "Polygon", coordinates: [[[e + 0.01, my], [e + 0.02, my], [e + 0.02, my + 0.01], [e + 0.01, my]]] }, [w, s, e, n])).toBeNull();
+  });
+
+  it("all parts of one building share one color (no odd colored blocks on top)", () => {
+    const sq = (x: number, y: number, r: number) => ({ type: "Polygon" as const, coordinates: [[[x - r, y - r], [x + r, y - r], [x + r, y + r], [x - r, y + r], [x - r, y - r]]] });
+    const feats = [
+      { id: 10, properties: { hide_3d: true, render_height: 60 }, geometry: sq(-71.1, 42.37, 0.001) },
+      { id: 11, properties: { render_height: 20 }, geometry: sq(-71.1, 42.37, 0.0009) },
+      { id: 12, properties: { render_height: 60, render_min_height: 20 }, geometry: sq(-71.1, 42.37, 0.0004) },
+      // a setback on a building drawn without an outline takes the color of the part it stands on
+      { id: 20, properties: { render_height: 30 }, geometry: sq(-71.09, 42.37, 0.0008) },
+      { id: 21, properties: { render_height: 34, render_min_height: 30 }, geometry: sq(-71.09, 42.37, 0.0002) },
+      // and a separate building keeps its own
+      { id: 30, properties: { render_height: 30 }, geometry: sq(-71.08, 42.37, 0.0008) },
+    ];
+    const fps = footprintsOf(feats, [-71.1, 42.37]);
+    const byH = (h: number, b?: number) => fps.find((f) => f.h === h && f.b === b)!;
+    expect(fps).toHaveLength(5); // the outline itself isn't drawn
+    expect(byH(20).rgb).toEqual(byH(60, 20).rgb);
+    expect(byH(20).seed).toEqual(byH(60, 20).seed);
+    expect(byH(34, 30).rgb).toEqual(fps.find((f) => f.h === 30 && f.b === undefined && f.rings[0][0][0] < -71.085)!.rgb);
+  });
+});
