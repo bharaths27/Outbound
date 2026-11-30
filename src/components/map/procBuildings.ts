@@ -1,6 +1,6 @@
 // Builds game-style 3D buildings from real footprints + heights (City of Cambridge GIS):
-// small rectangular buildings become houses with a gable roof and a chimney, the rest get flat roofs
-// with rooftop units. Facade detail (windows, trim, shop fronts) comes from the shared facade shader.
+// small rectangular buildings become houses with a gable roof and a chimney, the rest get plain flat roofs.
+// Facade detail (windows, trim, shop fronts) comes from the shared facade shader.
 import * as THREE from "three";
 
 export interface Footprint {
@@ -163,12 +163,6 @@ export function buildCityMesh(feats: Footprint[], center: [number, number]) {
         if (cross < 0) b.tri(a, c, bb, rgb);
         else b.tri(a, bb, c, rgb);
       }
-    }
-    // rooftop units / elevator housing
-    if (area > 250 && Math.min(box.hu, box.hv) > 6) {
-      const sx = Math.min(box.hu * 0.3, 7), sz = Math.min(box.hv * 0.3, 5);
-      b.box(box.cx, box.cz, sx, sz, H, H + 2.2 + hash(i + 13) * 1.5, box.ang, [182, 182, 178]);
-      if (area > 900) b.box(box.cx + box.hu * 0.45 * Math.cos(box.ang), box.cz + box.hu * 0.45 * Math.sin(box.ang), 1.6, 1.6, H, H + 1.8, box.ang, [160, 162, 160]);
     }
   });
   const g = new THREE.BufferGeometry();

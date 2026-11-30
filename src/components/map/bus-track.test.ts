@@ -52,14 +52,15 @@ describe("bus tracks", () => {
   });
 });
 
-import { BUS_3D_MIN_ZOOM, busFit, roadMeters } from "./buses3d";
+import { BUS_3D_MIN_ZOOM, busFit, HALF_STREET_M, roadMeters } from "./buses3d";
 import { trainScale } from "./trains3d";
 
 describe("buses stay on the street", () => {
-  it("a bus keeps to its own side of the centerline, at any 3D zoom", () => {
+  it("a bus stays on the main road, at any 3D zoom", () => {
     for (let z = BUS_3D_MIN_ZOOM; z <= 21; z += 0.25) {
       const { width, offset } = busFit(z, 42.35);
-      expect(offset - width / 2).toBeGreaterThanOrEqual(-1e-9); // stays in its own half, not across the centerline
+      expect(offset).toBeGreaterThanOrEqual(0);
+      expect(offset + width / 2).toBeLessThanOrEqual(HALF_STREET_M + 1e-9); // not past the curb
     }
   });
 
@@ -150,6 +151,16 @@ describe("a bus always fits on its street", () => {
         const off = laneOffset(road, busW);
         expect(off - busW / 2).toBeGreaterThanOrEqual(0); // not over the centerline
         expect(off + busW / 2).toBeLessThanOrEqual(road / 2 + 1e-9); // not past the curb
+      }
+  });
+
+  it("a bus drawn big (zoomed out) moves in toward the middle and never hangs off the street", () => {
+    for (const road of [DEFAULT_ROAD_M, 9, 12, 22])
+      for (let busW = 2.6; busW <= 9; busW += 0.2) {
+        const off = laneOffset(road, busW);
+        expect(off).toBeGreaterThanOrEqual(0);
+        if (busW <= road) expect(off + busW / 2).toBeLessThanOrEqual(road / 2 + 1e-9);
+        else expect(off).toBe(0); // wider than the street: right on top of it
       }
   });
 

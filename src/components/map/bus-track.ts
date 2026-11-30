@@ -40,12 +40,13 @@ export function roadWidthAt(s: Shape, along: number): number {
   return Math.min(s.w[lo], s.w[Math.min(lo + 1, s.w.length - 1)]);
 }
 
-/** Meters right of the centerline for a bus `busW` wide on a street `roadW` wide: the middle of the right-hand lane,
- *  but always fully between the centerline and the curb. */
+/** Meters right of the centerline for a bus `busW` wide on a street `roadW` wide: the middle of the right-hand lane.
+ *  The bus always stays on the street: when it is drawn too big for its half (zoomed out, narrow street) it moves
+ *  in toward the middle, and a bus wider than the whole street sits right on its centerline. */
 export function laneOffset(roadW: number, busW: number): number {
   const half = roadW / 2;
-  const fit = Math.max(busW / 2 + 0.25, Math.min(roadW / 4, half - busW / 2 - 0.25));
-  return Math.min(fit, Math.max(busW / 2, half - busW / 2)); // a street narrower than two buses: hug the middle
+  const lane = Math.max(busW / 2 + 0.25, roadW / 4);
+  return Math.max(0, Math.min(lane, half - busW / 2));
 }
 
 /** Closest point on a shape: distance along it, how far off it the point is, and the direction there. */
